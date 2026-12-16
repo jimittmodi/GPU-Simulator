@@ -1,0 +1,16 @@
+# Deliberately broken: 70B BF16 on a single H100 → CUDA OOM while loading weights,
+# exactly as the real vLLM would fail. The pod goes to CrashLoopBackOff.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: vllm-oom
+spec:
+  nodeSelector:
+    nvidia.com/gpu.product: NVIDIA-H100-80GB-HBM3
+  containers:
+    - name: vllm
+      image: vllm/vllm-openai:v0.11.2
+      args: [--model, meta-llama/Llama-3.3-70B-Instruct]
+      resources:
+        limits:
+          nvidia.com/gpu: 1

@@ -1,0 +1,23 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nim-llama
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: nim-llama}
+  template:
+    metadata:
+      labels: {app: nim-llama}
+    spec:
+      nodeSelector:
+        nvidia.com/gpu.product: NVIDIA-B200
+      containers:
+        - name: nim
+          image: nvcr.io/nim/meta/llama-3.3-70b-instruct:1.14.0
+          env:
+            - {name: NIM_MODEL_NAME, value: meta/llama-3.3-70b-instruct}
+          ports: [{containerPort: 8000}]
+          resources:
+            limits:
+              nvidia.com/gpu: 2

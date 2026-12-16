@@ -1,0 +1,12 @@
+# Sends OpenAI completion requests to the llama3-8b service: GPU utilisation,
+# KV-cache usage and vllm:* metrics rise with the request rate.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: loadgen
+spec:
+  restartPolicy: Never
+  containers:
+    - name: loadgen
+      image: docker.io/gpusim/gpusim:0.1.0
+      command: [gpusim, loadgen, --url, http://llama3-8b:8000, --rps, "20", --duration, 10m]

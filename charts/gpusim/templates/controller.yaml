@@ -1,0 +1,60 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gpusim-controller
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "gpusim.labels" . | nindent 4 }}
+    app: gpusim-controller
+spec:
+  replicas: {{ .Values.controller.replicas }}
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: gpusim-controller}
+  template:
+    metadata:
+      labels: {app: gpusim-controller}
+    spec:
+      serviceAccountName: gpusim
+      tolerations:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
+      containers:
+        - name: controller
+          image: {{ include "gpusim.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: [/usr/bin/gpusim, controller]
+          env:
+            - {name: POD_NAMESPACE, valueFrom: {fieldRef: {fieldPath: metadata.namespace}}}
+            - {name: SERVICE_NAME, value: gpusim-controller}
+            - {name: WEBHOOK_CONFIG_NAME, value: gpusim-webhook}
+            - {name: WORKLOAD_IMAGE, value: {{ include "gpusim.image" . | quote }}}
+            - {name: SIMULATE_WORKLOADS, value: {{ .Values.webhook.simulateWorkloads | quote }}}
+            - {name: TIME_SCALE, value: {{ .Values.controller.timeScale | quote }}}
+            - {name: MAX_TRAIN_SECONDS, value: {{ .Values.controller.maxTrainSeconds | quote }}}
+            - {name: SYNTHETIC_RPS, value: {{ .Values.controller.syntheticRPS | quote }}}
+            - {name: RESERVATION_IMAGE, value: {{ .Values.fractions.reservationImage | quote }}}
+            - {name: CONTROLLER_URL, value: "http://gpusim-controller.{{ .Release.Namespace }}.svc:8080"}
+          ports:
+            - {name: http, containerPort: 8080}
+            - {name: webhook, containerPort: 8443}
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 20
+          resources: {{- toYaml .Values.controller.resources | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gpusim-controller
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "gpusim.labels" . | nindent 4 }}
+    app: gpusim-controller
+spec:
+  selector: {app: gpusim-controller}
+  ports:
+    - {name: http, port: 8080, targetPort: http}
+    - {name: webhook, port: 443, targetPort: webhook}

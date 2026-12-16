@@ -1,0 +1,20 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tgi-mistral
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: tgi-mistral}
+  template:
+    metadata:
+      labels: {app: tgi-mistral}
+    spec:
+      containers:
+        - name: tgi
+          image: ghcr.io/huggingface/text-generation-inference:3.3.6
+          args: [--model-id, mistralai/Mistral-7B-Instruct-v0.3, --port, "8080"]
+          ports: [{containerPort: 8080}]
+          resources:
+            limits:
+              nvidia.com/gpu: 1

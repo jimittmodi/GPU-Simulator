@@ -1,0 +1,15 @@
+# HAMi-style resources: 16 GiB of GPU memory and 30% of the SMs.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: hami-slice
+spec:
+  containers:
+    - name: cuda
+      image: nvcr.io/nvidia/cuda:13.0.1-base-ubuntu24.04
+      command: [sh, -c, "nvidia-smi; sleep infinity"]
+      resources:
+        limits:
+          nvidia.com/gpu: 1
+          nvidia.com/gpumem: 16384
+          nvidia.com/gpucores: 30

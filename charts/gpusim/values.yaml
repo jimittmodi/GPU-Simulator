@@ -1,0 +1,41 @@
+image:
+  repository: docker.io/gpusim/gpusim
+  tag: ""               # defaults to .Chart.AppVersion
+  pullPolicy: IfNotPresent
+
+# Nodes become simulated GPU nodes when they carry these labels:
+#   gpusim.io/gpu-type:  H100 | H200 | B200 | B300
+#   gpusim.io/gpu-count: "8"           (1-8, default 8)
+# The agent then advertises the node as having NVIDIA PCI devices so that
+# NFD + the GPU Operator take over exactly as on real hardware.
+agent:
+  nodeSelectorLabel: gpusim.io/gpu-type
+  tolerations:
+    - operator: Exists
+  resources:
+    requests: {cpu: 10m, memory: 32Mi}
+
+controller:
+  replicas: 1
+  resources:
+    requests: {cpu: 50m, memory: 64Mi}
+  # Simulated-time multiplier for model loading / training steps (2 = twice as fast).
+  timeScale: "1"
+  # Cap on how long a simulated training job runs (seconds of wall time).
+  maxTrainSeconds: "600"
+  # Background traffic for emulated inference servers: "", "auto" or a req/s number.
+  # Per pod: annotation gpusim.io/synthetic-rps.
+  syntheticRPS: ""
+
+webhook:
+  enabled: true
+  # known: replace images of recognised GPU apps (vLLM, SGLang, TGI, Triton, NIM, Ollama,
+  #        PyTorch/torchrun, gpu-burn, CUDA samples) with the gpusim emulator
+  # annotated: only pods annotated gpusim.io/simulate: "true"
+  # off: never replace images (fractions still work)
+  simulateWorkloads: known
+  failurePolicy: Ignore
+  excludeNamespaces: [kube-system, kube-public, kube-node-lease, gpu-operator, local-path-storage]
+
+fractions:
+  reservationImage: registry.k8s.io/pause:3.10

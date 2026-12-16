@@ -1,0 +1,29 @@
+# Time-slicing via the GPU Operator's device-plugin config, exactly as documented by NVIDIA:
+#   kubectl apply -n gpu-operator -f sharing/time-slicing.yaml
+#   kubectl patch clusterpolicies.nvidia.com/cluster-policy --type merge \
+#     -p '{"spec":{"devicePlugin":{"config":{"name":"time-slicing-config","default":"any"}}}}'
+# Each GPU is then advertised 4 times (nvidia.com/gpu: 32 per node) and labelled
+# nvidia.com/gpu.product=<name>-SHARED, nvidia.com/gpu.replicas=4.
+# Per node: kubectl label node <n> nvidia.com/device-plugin.config=h100-x2
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: time-slicing-config
+  namespace: gpu-operator
+data:
+  any: |-
+    version: v1
+    sharing:
+      timeSlicing:
+        renameByDefault: false
+        failRequestsGreaterThanOne: false
+        resources:
+          - name: nvidia.com/gpu
+            replicas: 4
+  h100-x2: |-
+    version: v1
+    sharing:
+      timeSlicing:
+        resources:
+          - name: nvidia.com/gpu
+            replicas: 2

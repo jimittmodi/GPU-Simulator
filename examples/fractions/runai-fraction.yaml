@@ -1,0 +1,16 @@
+# Run:ai-style fraction: half a GPU. gpusim gates the pod, packs it onto a GPU
+# reserved by a gpusim reservation pod and exposes only its share of memory
+# (nvidia-smi inside shows ~40 GiB of an H100).
+apiVersion: v1
+kind: Pod
+metadata:
+  name: half-gpu
+  annotations:
+    gpu-fraction: "0.5"
+spec:
+  nodeSelector:
+    nvidia.com/gpu.product: NVIDIA-H100-80GB-HBM3
+  containers:
+    - name: vllm
+      image: vllm/vllm-openai:v0.11.2
+      args: [--model, meta-llama/Llama-3.1-8B-Instruct, --max-model-len, "8192", --gpu-memory-utilization, "0.9"]

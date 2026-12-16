@@ -1,0 +1,18 @@
+# Drives a GPU to 100% for 120s: watch power/temperature climb in nvidia-smi and DCGM metrics.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: gpu-burn
+spec:
+  template:
+    spec:
+      restartPolicy: Never
+      nodeSelector:
+        nvidia.com/gpu.product: NVIDIA-B200
+      containers:
+        - name: gpu-burn
+          image: oguzpastirmaci/gpu-burn:latest
+          args: ["120"]
+          resources:
+            limits:
+              nvidia.com/gpu: 8

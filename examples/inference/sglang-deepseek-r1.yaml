@@ -1,0 +1,24 @@
+# DeepSeek-R1 (671B, FP8) fits 8x H200 but not 8x H100.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: deepseek-r1
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: deepseek-r1}
+  template:
+    metadata:
+      labels: {app: deepseek-r1}
+    spec:
+      nodeSelector:
+        nvidia.com/gpu.product: NVIDIA-H200
+      containers:
+        - name: sglang
+          image: lmsysorg/sglang:v0.5.5-cu129
+          command: [python3, -m, sglang.launch_server]
+          args: [--model-path, deepseek-ai/DeepSeek-R1, --tp, "8", --trust-remote-code, --port, "30000"]
+          ports: [{containerPort: 30000}]
+          resources:
+            limits:
+              nvidia.com/gpu: 8

@@ -1,0 +1,26 @@
+# 4 replicas land on the same physical GPU once time-slicing is on. Memory is shared
+# (no isolation) and utilisation is split between them, as on real hardware.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: timesliced
+spec:
+  replicas: 4
+  selector:
+    matchLabels: {app: timesliced}
+  template:
+    metadata:
+      labels: {app: timesliced}
+      annotations:
+        gpusim.io/memory: "12Gi"
+        gpusim.io/utilization: "60"
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: gpusim-worker3
+      containers:
+        - name: app
+          image: nvcr.io/nvidia/cuda:13.0.1-base-ubuntu24.04
+          command: [sleep, infinity]
+          resources:
+            limits:
+              nvidia.com/gpu: 1

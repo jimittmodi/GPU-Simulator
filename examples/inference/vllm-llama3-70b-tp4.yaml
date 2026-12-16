@@ -1,0 +1,24 @@
+# 70B in BF16 needs tensor parallelism on H100: 4 GPUs.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: llama3-70b
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: llama3-70b}
+  template:
+    metadata:
+      labels: {app: llama3-70b}
+    spec:
+      nodeSelector:
+        nvidia.com/gpu.product: NVIDIA-H100-80GB-HBM3
+      containers:
+        - name: vllm
+          image: vllm/vllm-openai:v0.11.2
+          command: [vllm, serve]
+          args: [meta-llama/Llama-3.3-70B-Instruct, --tensor-parallel-size, "4", --max-model-len, "65536"]
+          ports: [{containerPort: 8000}]
+          resources:
+            limits:
+              nvidia.com/gpu: 4

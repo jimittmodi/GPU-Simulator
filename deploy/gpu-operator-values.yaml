@@ -1,0 +1,83 @@
+# Values for NVIDIA's real GPU Operator chart (nvidia/gpu-operator) that swap
+# every on-node operand for its gpusim counterpart. The operator itself, NFD,
+# the ClusterPolicy CRD and all reconciliation logic are the genuine article;
+# only the pieces that touch hardware are simulated.
+#
+#   helm install gpu-operator nvidia/gpu-operator -n gpu-operator --create-namespace \
+#     -f deploy/gpu-operator-values.yaml
+#
+# Change the registry with --set <operand>.repository=... (see Makefile `install`).
+
+driver:
+  enabled: true
+  repository: docker.io/gpusim
+  image: driver                    # -> docker.io/gpusim/driver:<version>-<os>
+  version: "595.91.07"             # any version gpusim ships; < GPU minimum fails like the real driver
+  imagePullPolicy: IfNotPresent
+  manager:
+    repository: docker.io/gpusim
+    image: gpusim
+    version: "0.1.0"
+    imagePullPolicy: IfNotPresent
+
+toolkit:
+  enabled: true
+  repository: docker.io/gpusim
+  image: gpusim
+  version: "0.1.0"
+  imagePullPolicy: IfNotPresent
+
+devicePlugin:
+  enabled: true
+  repository: docker.io/gpusim
+  image: gpusim
+  version: "0.1.0"
+  imagePullPolicy: IfNotPresent
+  # time-slicing / MPS: see examples/sharing/time-slicing.yaml
+  # config:
+  #   name: time-slicing-config
+  #   default: any
+
+gfd:
+  enabled: true
+  repository: docker.io/gpusim
+  image: gpusim
+  version: "0.1.0"
+  imagePullPolicy: IfNotPresent
+
+migManager:
+  enabled: true
+  repository: docker.io/gpusim
+  image: gpusim
+  version: "0.1.0"
+  imagePullPolicy: IfNotPresent
+
+validator:
+  repository: docker.io/gpusim
+  image: gpusim
+  version: "0.1.0"
+  imagePullPolicy: IfNotPresent
+
+dcgmExporter:
+  enabled: true
+  repository: docker.io/gpusim
+  image: dcgm-exporter
+  version: "0.1.0"
+  imagePullPolicy: IfNotPresent
+
+mig:
+  strategy: single                # or mixed
+
+# Components gpusim does not simulate.
+dcgm:
+  enabled: false
+nodeStatusExporter:
+  enabled: false
+gds:
+  enabled: false
+gdrcopy:
+  enabled: false
+sandboxWorkloads:
+  enabled: false
+ccManager:
+  enabled: false

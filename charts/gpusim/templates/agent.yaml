@@ -1,0 +1,43 @@
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: gpusim-agent
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "gpusim.labels" . | nindent 4 }}
+    app: gpusim-agent
+spec:
+  selector:
+    matchLabels: {app: gpusim-agent}
+  template:
+    metadata:
+      labels: {app: gpusim-agent}
+    spec:
+      serviceAccountName: gpusim
+      priorityClassName: system-node-critical
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - {key: {{ .Values.agent.nodeSelectorLabel }}, operator: Exists}
+      tolerations: {{- toYaml .Values.agent.tolerations | nindent 8 }}
+      containers:
+        - name: agent
+          image: {{ include "gpusim.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: [/usr/bin/gpusim, agent]
+          securityContext: {privileged: true}
+          env:
+            - {name: NODE_NAME, valueFrom: {fieldRef: {fieldPath: spec.nodeName}}}
+            - {name: POD_NAMESPACE, valueFrom: {fieldRef: {fieldPath: metadata.namespace}}}
+            - {name: GPUSIM_HOST_DIR, value: /run/nvidia/gpusim}
+            - {name: GPUSIM_HOST_DEV, value: /host-dev}
+          volumeMounts:
+            - {name: state, mountPath: /run/nvidia/gpusim}
+            - {name: dev, mountPath: /host-dev}
+            - {name: pod-resources, mountPath: /var/lib/kubelet/pod-resources, readOnly: true}
+          resources: {{- toYaml .Values.agent.resources | nindent 12 }}
+      volumes:
+        - {name: state, hostPath: {path: /run/nvidia/gpusim, type: DirectoryOrCreate}}
+        - {name: dev, hostPath: {path: /dev}}
+        - {name: pod-resources, hostPath: {path: /var/lib/kubelet/pod-resources}}

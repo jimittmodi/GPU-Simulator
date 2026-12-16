@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: ollama
+  annotations:
+    gpusim.io/model: llama3.1:8b
+spec:
+  containers:
+    - name: ollama
+      image: ollama/ollama:0.13.1
+      ports: [{containerPort: 11434}]
+      resources:
+        limits:
+          nvidia.com/gpu: 1

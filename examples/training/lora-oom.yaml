@@ -1,0 +1,21 @@
+# Full fine-tune (no LoRA, no sharding) of 8B on one GPU → OOM, like the real thing.
+# Change --use_peft in to make it fit.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: train-oom
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      nodeSelector:
+        nvidia.com/gpu.product: NVIDIA-H100-80GB-HBM3   # fits on a B200/B300, not on 80 GB
+      containers:
+        - name: trainer
+          image: nvcr.io/nvidia/pytorch:25.10-py3
+          command: [python, train.py]
+          args: [--model_name_or_path, meta-llama/Llama-3.1-8B, --per_device_train_batch_size, "8"]
+          resources:
+            limits:
+              nvidia.com/gpu: 1

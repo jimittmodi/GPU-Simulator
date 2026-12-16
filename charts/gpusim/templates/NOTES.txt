@@ -1,0 +1,11 @@
+gpusim is installed. Next:
+
+1. Label the nodes that should get simulated GPUs:
+     kubectl label node <node> gpusim.io/gpu-type=H100 gpusim.io/gpu-count=8   # H100|H200|B200|B300
+
+2. Install NVIDIA's GPU Operator with the gpusim operand images:
+     helm install gpu-operator nvidia/gpu-operator -n gpu-operator --create-namespace \
+       -f https://.../deploy/gpu-operator-values.yaml
+
+3. Dashboard:  kubectl -n {{ .Release.Namespace }} port-forward svc/gpusim-controller 8080
+   then open http://localhost:8080

@@ -1,0 +1,7 @@
+apiVersion: v2
+name: gpusim
+description: Simulated NVIDIA H100/H200/B200/B300 GPUs for Kubernetes. Runs underneath the real NVIDIA GPU Operator.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+keywords: [gpu, nvidia, simulator, gpu-operator, mig, time-slicing]

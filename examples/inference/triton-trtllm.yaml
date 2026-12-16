@@ -1,0 +1,23 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: triton-llama
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: triton-llama}
+  template:
+    metadata:
+      labels: {app: triton-llama}
+      annotations:
+        gpusim.io/model: meta-llama/Llama-3.1-8B-Instruct   # Triton model repos don't name the HF model
+    spec:
+      containers:
+        - name: triton
+          image: nvcr.io/nvidia/tritonserver:25.10-trtllm-python-py3
+          command: [tritonserver]
+          args: [--model-repository=/models, --http-port=8000]
+          ports: [{containerPort: 8000}, {containerPort: 8001}, {containerPort: 8002}]
+          resources:
+            limits:
+              nvidia.com/gpu: 1

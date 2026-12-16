@@ -1,0 +1,39 @@
+# vLLM serving Llama 3.1 8B on one H100. The pod is rewritten to the gpusim emulator:
+# it plans memory like vLLM (weights + KV cache at --gpu-memory-utilization), prints
+# vLLM's logs, exposes the OpenAI API on :8000 and reports simulated GPU usage.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: llama3-8b
+  labels: {app: llama3-8b}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: llama3-8b}
+  template:
+    metadata:
+      labels: {app: llama3-8b}
+      annotations:
+        gpusim.io/synthetic-rps: "auto"   # optional background traffic
+    spec:
+      nodeSelector:
+        nvidia.com/gpu.product: NVIDIA-H100-80GB-HBM3
+      containers:
+        - name: vllm
+          image: vllm/vllm-openai:v0.11.2
+          args: [--model, meta-llama/Llama-3.1-8B-Instruct, --max-model-len, "32768", --gpu-memory-utilization, "0.9"]
+          ports: [{containerPort: 8000, name: http}]
+          readinessProbe:
+            httpGet: {path: /health, port: 8000}
+            periodSeconds: 5
+          resources:
+            limits:
+              nvidia.com/gpu: 1
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: llama3-8b
+spec:
+  selector: {app: llama3-8b}
+  ports: [{port: 8000, targetPort: http, name: http}]

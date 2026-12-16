@@ -1,0 +1,14 @@
+# Stock CUDA image; nvidia-smi is injected by the (fake) NVIDIA container runtime.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: nvidia-smi
+spec:
+  restartPolicy: Never
+  containers:
+    - name: cuda
+      image: nvcr.io/nvidia/cuda:13.0.1-base-ubuntu24.04
+      command: [sh, -c, "nvidia-smi && nvidia-smi -L && nvidia-smi topo -m; sleep infinity"]
+      resources:
+        limits:
+          nvidia.com/gpu: 2

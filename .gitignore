@@ -1,0 +1,20 @@
+# macOS
+.DS_Store
+
+# Go build output
+/gpusim
+/bin/
+/dist/
+*.test
+*.out
+
+# Editors
+.idea/
+.vscode/
+*.swp
+
+# Local env / secrets
+.env
+.env.*
+*.kubeconfig
+kubeconfig

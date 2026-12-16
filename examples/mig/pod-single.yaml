@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: mig-single
+spec:
+  nodeSelector:
+    nvidia.com/gpu.product: NVIDIA-H100-80GB-HBM3-MIG-1g.10gb
+  containers:
+    - name: vllm
+      image: vllm/vllm-openai:v0.11.2
+      args: [--model, Qwen/Qwen2.5-1.5B-Instruct, --max-model-len, "8192"]
+      resources:
+        limits:
+          nvidia.com/gpu: 1
