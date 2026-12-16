@@ -58,6 +58,33 @@ func load() (*view, int) {
 		}
 	}
 	if v.container && len(vis) == 0 && os.Getenv("NVIDIA_VISIBLE_DEVICES") != "all" {
+		// NVIDIA's device plugin (CDI): the container holds /dev/nvidiaN of its
+		// GPUs and, for MIG devices, /dev/nvidia-caps nodes of their instances
+		migGI := map[[2]int]bool{}
+		if ents, err := os.ReadDir("/dev/nvidia-caps"); err == nil {
+			for _, e := range ents {
+				if m, err := strconv.Atoi(strings.TrimPrefix(e.Name(), "nvidia-cap")); err == nil {
+					if g, gi, ok := hw.MigGIFromMinor(m); ok {
+						migGI[[2]int{g, gi}] = true
+					}
+				}
+			}
+		}
+		for _, g := range st.GPUs {
+			if _, err := os.Stat(fmt.Sprintf("/dev/nvidia%d", g.Index)); err != nil {
+				continue
+			}
+			if len(g.MigDevices) == 0 {
+				vis[g.UUID] = true
+			}
+			for _, md := range g.MigDevices {
+				if migGI[[2]int{g.Index, md.GI}] {
+					vis[md.UUID] = true
+				}
+			}
+		}
+	}
+	if v.container && len(vis) == 0 && os.Getenv("NVIDIA_VISIBLE_DEVICES") != "all" {
 		fmt.Println("No devices were found")
 		return nil, 6
 	}

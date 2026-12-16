@@ -115,9 +115,57 @@ kubectl exec deploy/llama3-8b -- nvidia-smi
 | `gpusim.io/duration: "300"` | Wall-clock length of a simulated training run |
 | `gpusim.io/memory: 20Gi` or `"60%"`, `gpusim.io/utilization: "70"` | Usage for any other GPU pod |
 
+| `gpusim.io/workload-image: keep` / `replace` | Run the emulator inside the original image, or in the small gpusim image |
+
 Chart values (`charts/gpusim/values.yaml`) set cluster-wide defaults: `webhook.simulateWorkloads`
-(`known` / `annotated` / `off`), `controller.timeScale`, `controller.syntheticRPS`,
-`controller.maxTrainSeconds`.
+(`known` / `annotated` / `off`), `webhook.workloadImage` (`replace` / `keep`),
+`controller.timeScale`, `controller.syntheticRPS`, `controller.maxTrainSeconds`.
+
+### Original inference images (`workloadImage: keep`)
+
+By default an emulated workload runs in the small gpusim image, so nothing large is
+pulled. With `keep`, the pod keeps its real image (`vllm/vllm-openai`, `nvcr.io/nim/...`,
+`ollama/ollama`, ...). An init container copies the static gpusim binary into an
+`emptyDir`, and the container's command becomes `/gpusim/gpusim workload`. The pod is
+then scheduled, pulled and started like the real thing, with the image's OS, user and
+env, while gpusim serves the API and reports GPU usage.
+
+```bash
+helm upgrade gpusim charts/gpusim -n gpusim --reuse-values --set webhook.workloadImage=keep
+```
+
+Expect real pull sizes (vLLM is about 10 GB) and real registry rules: NIM images need an
+NGC API key as an image pull secret (`nvcr.io`, user `$oauthtoken`).
+
+## NVIDIA operand images
+
+`make install` runs NVIDIA's own **device plugin and GPU Feature Discovery**
+(`nvcr.io/nvidia/k8s-device-plugin:v0.20.2`) on top of the simulated GPUs. The other
+operands use gpusim images. `OPERANDS=sim make install` switches back to all-gpusim
+operands, and `REAL_OPERANDS="devicePlugin"` picks individual ones (values in `deploy/real/`).
+
+What makes NVIDIA's binaries work without a GPU:
+
+- **`libnvidia-ml.so`** ([nvml/](nvml/)): a C implementation of the NVML API (436
+  symbols, 111 implemented) that reads the GPUs, MIG layout and XID events the node agent
+  publishes in `/run/nvidia/gpusim/nvml.state`. It is installed in the driver root at
+  `/usr/lib/<arch>-linux-gnu/libnvidia-ml.so.<driver version>`, like a real driver.
+- **A realistic driver root**: `nvidia-smi`, the library and `/dev/nvidia*`,
+  `/dev/nvidia-caps/*` nodes, so the device plugin generates complete CDI specs for each
+  GPU and MIG device.
+- **`nvidia-cdi-hook`** (gpusim's): those CDI specs call it as an OCI hook. It creates the
+  `libnvidia-ml.so.1` links, as the real hook does, and adds the simulator state.
+- **Simulated sysfs/procfs** for operand pods: PCI devices (`/sys/bus/pci/devices/*`),
+  DMI board name and `/proc/driver/nvidia-caps/mig-minors`, which GFD and the device
+  plugin read for `gpu.mode`, `gpu.machine` and MIG devices.
+
+Unimplemented NVML calls return `NVML_ERROR_NOT_SUPPORTED` and are logged once as
+`gpusim-nvml: <function> is not simulated`. Set `GPUSIM_NVML_DEBUG=1` for a trace.
+Rebuild the library alone with `make nvml` (output in `.build/`).
+
+Still simulated: the driver (it can't load a kernel module), the container toolkit (its
+OCI hook carries the simulation into containers), the MIG manager, the validators (the
+CUDA check runs a kernel) and the DCGM exporter.
 
 ## How it works
 
@@ -125,7 +173,8 @@ Chart values (`charts/gpusim/values.yaml`) set cluster-wide defaults: `webhook.s
                ┌──────────────────────── real NVIDIA GPU Operator ───────────────────────┐
                │ NFD · ClusterPolicy · operator reconciler · RuntimeClass nvidia          │
                └───────┬──────────────────────────────────────────────────────────────────┘
-                       │ deploys operand DaemonSets, but with gpusim images:
+                       │ deploys operand DaemonSets (device plugin + GFD: NVIDIA's images
+                       │ on gpusim's libnvidia-ml.so; the rest: gpusim images):
  node ─────────────────▼──────────────────────────────────────────────────────────────────
   gpusim-agent        fabricates GPUs (/run/nvidia/gpusim), /dev/nvidia*, labels pci-10de
   driver              fake kernel module (/sys/module/nvidia), driver root at /run/nvidia/driver

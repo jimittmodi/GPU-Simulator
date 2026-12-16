@@ -278,14 +278,22 @@ func injectSpec(path string) error {
 	}
 	envs, _ := proc["env"].([]any)
 	visible := ""
-	found := false
 	for _, e := range envs {
 		s, _ := e.(string)
 		if strings.HasPrefix(s, "NVIDIA_VISIBLE_DEVICES=") {
-			visible, found = strings.TrimPrefix(s, "NVIDIA_VISIBLE_DEVICES="), true
+			visible = strings.TrimPrefix(s, "NVIDIA_VISIBLE_DEVICES=")
 		}
 	}
-	if !found || visible == "" || visible == "void" || visible == "none" {
+	if visible == "void" || visible == "none" {
+		visible = ""
+	}
+	if visible == "" {
+		// NVIDIA's real device plugin hands out GPUs through CDI: the spec
+		// already carries the device nodes and an apply-cuda-memory-limits
+		// hook naming each GPU, and NVIDIA_VISIBLE_DEVICES is "void".
+		visible = strings.Join(cdiDevices(spec), ",")
+	}
+	if visible == "" {
 		return nil
 	}
 	snap, err := hw.Load(hw.HostDir)
@@ -316,10 +324,47 @@ func injectSpec(path string) error {
 	proc["env"] = envs
 
 	mounts, _ := spec["mounts"].([]any)
+	ro := []string{"rbind", "ro", "nosuid", "nodev"}
 	mounts = append(mounts,
-		map[string]any{"destination": "/usr/bin/nvidia-smi", "type": "bind", "source": "/usr/local/nvidia/toolkit/gpusim", "options": []string{"rbind", "ro", "nosuid", "nodev"}},
-		map[string]any{"destination": hw.ContainerDir, "type": "bind", "source": hw.HostDir, "options": []string{"rbind", "ro", "nosuid", "nodev"}},
+		map[string]any{"destination": "/usr/bin/nvidia-smi", "type": "bind", "source": "/usr/local/nvidia/toolkit/gpusim", "options": ro},
+		map[string]any{"destination": hw.ContainerDir, "type": "bind", "source": hw.HostDir, "options": ro},
 	)
+	// NVML, like the real toolkit injects it: gpusim's libnvidia-ml.so from the
+	// driver root, at the paths dlopen("libnvidia-ml.so.1") searches on Debian/
+	// Ubuntu (multiarch) and RHEL/UBI (lib64) images.
+	if lib := driverNVML(); lib != "" {
+		mounts = append(mounts,
+			map[string]any{"destination": "/usr/lib/" + libTriple() + "/libnvidia-ml.so.1", "type": "bind", "source": lib, "options": ro},
+			map[string]any{"destination": "/usr/lib64/libnvidia-ml.so.1", "type": "bind", "source": lib, "options": ro})
+	}
+	// Operand pods that see every GPU (GFD, validators): PCI sysfs entries and
+	// DMI machine name of the simulated board, as GPU Feature Discovery reads them.
+	if visible == "all" {
+		sys := filepath.Join(hw.HostDir, "sysfs")
+		if _, err := os.Stat(filepath.Join(sys, "bus/pci/devices")); err == nil {
+			mounts = append(mounts, map[string]any{"destination": "/sys/bus/pci/devices", "type": "bind",
+				"source": filepath.Join(sys, "bus/pci/devices"), "options": ro})
+		}
+		// the whole directory, non-recursive: kind bind-mounts its own
+		// product_name file there, which would otherwise show through
+		if _, err := os.Stat(filepath.Join(sys, "dmi/id/product_name")); err == nil {
+			mounts = append(mounts, map[string]any{"destination": "/sys/devices/virtual/dmi/id", "type": "bind",
+				"source": filepath.Join(sys, "dmi/id"), "options": []string{"bind", "ro", "nosuid", "nodev"}})
+			dropKindDMIHook(spec)
+		}
+		// /proc/driver/nvidia-caps (MIG minors) can't be a spec mount (runc
+		// refuses /proc destinations), so a createContainer hook mounts it.
+		if _, err := os.Stat(filepath.Join(hw.HostDir, "procfs/driver")); err == nil {
+			hooks, _ := spec["hooks"].(map[string]any)
+			if hooks == nil {
+				hooks = map[string]any{}
+				spec["hooks"] = hooks
+			}
+			cc, _ := hooks["createContainer"].([]any)
+			hooks["createContainer"] = append(cc, map[string]any{
+				"path": "/usr/local/nvidia/toolkit/nvidia-cdi-hook", "args": []string{"nvidia-cdi-hook", "gpusim-procfs"}})
+		}
+	}
 	spec["mounts"] = mounts
 
 	linux, _ := spec["linux"].(map[string]any)
@@ -356,10 +401,172 @@ func injectSpec(path string) error {
 	return os.WriteFile(path, out, 0o644)
 }
 
-// CTK implements a tiny subset of nvidia-ctk / nvidia-cdi-hook (no-ops).
+// cdiDevices lists the GPUs that CDI edits from NVIDIA's device plugin put in
+// an OCI spec: UUIDs from "--gpu-id" hook arguments, else /dev/nvidiaN nodes.
+func cdiDevices(spec map[string]any) []string {
+	var out []string
+	if hooks, ok := spec["hooks"].(map[string]any); ok {
+		for _, phase := range []string{"createRuntime", "createContainer", "prestart"} {
+			list, _ := hooks[phase].([]any)
+			for _, h := range list {
+				m, _ := h.(map[string]any)
+				args, _ := m["args"].([]any)
+				for i := 0; i+1 < len(args); i++ {
+					if a, _ := args[i].(string); a == "--gpu-id" {
+						if v, _ := args[i+1].(string); v != "" {
+							out = append(out, v)
+						}
+					}
+				}
+			}
+		}
+	}
+	if len(out) > 0 {
+		return out
+	}
+	if linux, ok := spec["linux"].(map[string]any); ok {
+		devices, _ := linux["devices"].([]any)
+		for _, d := range devices {
+			m, _ := d.(map[string]any)
+			p, _ := m["path"].(string)
+			if n := strings.TrimPrefix(p, "/dev/nvidia"); n != p && n != "" && strings.Trim(n, "0123456789") == "" {
+				out = append(out, n) // GPU index
+			}
+		}
+	}
+	return out
+}
+
+// dropKindDMIHook removes kind's createContainer hook that bind-mounts the
+// node container's product_name/product_uuid over /sys/class/dmi/id: the
+// simulated board's DMI directory replaces it.
+func dropKindDMIHook(spec map[string]any) {
+	hooks, ok := spec["hooks"].(map[string]any)
+	if !ok {
+		return
+	}
+	list, _ := hooks["createContainer"].([]any)
+	kept := list[:0]
+	for _, h := range list {
+		if m, _ := h.(map[string]any); m != nil {
+			if p, _ := m["path"].(string); strings.HasSuffix(p, "/mount-product-files.sh") {
+				continue
+			}
+		}
+		kept = append(kept, h)
+	}
+	if len(kept) == 0 {
+		delete(hooks, "createContainer")
+	} else {
+		hooks["createContainer"] = kept
+	}
+}
+
+func libTriple() string {
+	if goarch() == "arm64" {
+		return "aarch64-linux-gnu"
+	}
+	return "x86_64-linux-gnu"
+}
+
+// driverNVML is the host path of gpusim's libnvidia-ml.so in the driver root.
+func driverNVML() string {
+	for _, d := range []string{"/run/nvidia/driver/usr/lib/" + libTriple(), "/run/nvidia/driver/usr/lib64"} {
+		p := filepath.Join(d, "libnvidia-ml.so.1")
+		if r, err := filepath.EvalSymlinks(p); err == nil {
+			if st, err := os.Stat(r); err == nil && st.Mode().IsRegular() {
+				return r
+			}
+		}
+	}
+	return ""
+}
+
+// CTK implements the parts of nvidia-ctk / nvidia-cdi-hook that matter on
+// simulated GPUs. The CDI specs written by NVIDIA's real device plugin call
+// nvidia-cdi-hook as OCI createContainer hooks (container mount namespace,
+// before pivot_root, OCI state on stdin):
+//   - create-symlinks --link target::path  creates the library links
+//     (libnvidia-ml.so.1 -> libnvidia-ml.so.<driver>), as the real hook does;
+//   - and gpusim adds its simulator state at /run/gpusim, which its nvidia-smi
+//     and libnvidia-ml.so read.
+//
+// Everything else (update-ldcache, enable-cuda-compat, ...) is a no-op.
 func CTK(args []string) int {
-	if len(args) > 0 && args[0] == "--version" {
+	if len(args) > 0 && (args[0] == "--version" || args[0] == "-v") {
 		fmt.Println("NVIDIA Container Toolkit CLI version 1.20.2 (gpusim)")
+		return 0
+	}
+	if len(args) == 0 || (args[0] != "create-symlinks" && args[0] != "gpusim-procfs") {
+		return 0
+	}
+	rootfs, err := hookRootfs(os.Stdin)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "nvidia-cdi-hook: %v\n", err)
+		return 0 // never block a container on the simulation
+	}
+	if args[0] == "gpusim-procfs" {
+		src, dst := filepath.Join(hw.HostDir, "procfs/driver"), filepath.Join(rootfs, "proc/driver")
+		if err := syscall.Mount(src, dst, "", syscall.MS_BIND|syscall.MS_REC, ""); err != nil {
+			fmt.Fprintf(os.Stderr, "nvidia-cdi-hook: mount %s: %v\n", dst, err)
+			return 0
+		}
+		_ = syscall.Mount("", dst, "", syscall.MS_BIND|syscall.MS_REMOUNT|syscall.MS_RDONLY|syscall.MS_NOSUID|syscall.MS_NODEV, "")
+		return 0
+	}
+	for i := 1; i+1 < len(args); i++ {
+		if args[i] != "--link" {
+			continue
+		}
+		target, link, ok := strings.Cut(args[i+1], "::")
+		if !ok {
+			continue
+		}
+		p := filepath.Join(rootfs, link)
+		if _, err := os.Lstat(p); err == nil {
+			continue
+		}
+		_ = os.MkdirAll(filepath.Dir(p), 0o755)
+		_ = os.Symlink(target, p)
+	}
+	if _, err := os.Stat(filepath.Join(hw.HostDir, "hardware.json")); err == nil {
+		dst := filepath.Join(rootfs, hw.ContainerDir)
+		if err := os.MkdirAll(dst, 0o755); err == nil {
+			if err := syscall.Mount(hw.HostDir, dst, "", syscall.MS_BIND|syscall.MS_REC, ""); err == nil {
+				_ = syscall.Mount("", dst, "", syscall.MS_BIND|syscall.MS_REMOUNT|syscall.MS_RDONLY|syscall.MS_NOSUID|syscall.MS_NODEV, "")
+			}
+		}
 	}
 	return 0
+}
+
+// hookRootfs returns the container root filesystem from the OCI state that a
+// runtime passes to hooks on stdin.
+func hookRootfs(r io.Reader) (string, error) {
+	var state struct {
+		Bundle string `json:"bundle"`
+	}
+	if err := json.NewDecoder(r).Decode(&state); err != nil || state.Bundle == "" {
+		return "", fmt.Errorf("no OCI state on stdin")
+	}
+	var spec struct {
+		Root struct {
+			Path string `json:"path"`
+		} `json:"root"`
+	}
+	b, err := os.ReadFile(filepath.Join(state.Bundle, "config.json"))
+	if err != nil {
+		return "", err
+	}
+	if err := json.Unmarshal(b, &spec); err != nil {
+		return "", err
+	}
+	root := spec.Root.Path
+	if root == "" {
+		root = "rootfs"
+	}
+	if !filepath.IsAbs(root) {
+		root = filepath.Join(state.Bundle, root)
+	}
+	return root, nil
 }

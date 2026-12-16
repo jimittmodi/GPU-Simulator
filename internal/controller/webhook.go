@@ -203,6 +203,12 @@ func requestsGPU(ct corev1.Container) bool {
 	return false
 }
 
+// "keep" workload-image mode: where the gpusim binary is placed in the pod.
+const (
+	injectVolume = "gpusim-bin"
+	injectDir    = "/gpusim"
+)
+
 func (c *Controller) podPatch(p *corev1.Pod) []map[string]any {
 	if p.Namespace == c.ns || p.Labels["app"] == reservationApp {
 		return nil
@@ -242,8 +248,13 @@ func (c *Controller) podPatch(p *corev1.Pod) []map[string]any {
 		ops = append(ops, map[string]any{"op": "add", "path": "/spec/tolerations", "value": tol})
 	}
 
-	// workload emulation: swap heavy GPU images for the gpusim emulator
+	// workload emulation: run the gpusim emulator in place of the GPU app,
+	// either in the gpusim image ("replace", light) or inside the original
+	// image ("keep": the real vLLM/NIM/... image is pulled and started, with
+	// gpusim copied in by an init container)
 	mode := envOr("SIMULATE_WORKLOADS", "known")
+	keepImage := firstOf(ann["gpusim.io/workload-image"], os.Getenv("WORKLOAD_IMAGE_MODE")) == "keep"
+	injected := false
 	force := ann["gpusim.io/simulate"]
 	if mode != "off" && force != "false" {
 		for i := range containers {
@@ -277,17 +288,42 @@ func (c *Controller) podPatch(p *corev1.Pod) []map[string]any {
 				corev1.EnvVar{Name: "GPUSIM_POD_NAME", ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.name"}}},
 				corev1.EnvVar{Name: "GPUSIM_POD_NAMESPACE", ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.namespace"}}},
 			)
-			ct.Image = envOr("WORKLOAD_IMAGE", "docker.io/gpusim/gpusim:latest")
-			ct.ImagePullPolicy = corev1.PullIfNotPresent
-			ct.Command = []string{"/usr/bin/gpusim", "workload"}
+			if keepImage {
+				ct.Command = []string{injectDir + "/gpusim", "workload"}
+				ct.VolumeMounts = append(ct.VolumeMounts, corev1.VolumeMount{Name: injectVolume, MountPath: injectDir, ReadOnly: true})
+				injected = true
+			} else {
+				ct.Image = envOr("WORKLOAD_IMAGE", "docker.io/gpusim/gpusim:latest")
+				ct.ImagePullPolicy = corev1.PullIfNotPresent
+				ct.Command = []string{"/usr/bin/gpusim", "workload"}
+			}
 			for _, pr := range []**corev1.Probe{&ct.LivenessProbe, &ct.ReadinessProbe, &ct.StartupProbe} {
 				if *pr != nil && (*pr).Exec != nil {
 					*pr = nil
 				}
 			}
 			changedCtr = true
-			log.Printf("webhook: %s/%s container %s: emulating %s (%s)", p.Namespace, firstOf(p.Name, p.GenerateName), ct.Name, engine, ann["gpusim.io/original-image."+ct.Name])
+			how := "gpusim image"
+			if keepImage {
+				how = "original image"
+			}
+			log.Printf("webhook: %s/%s container %s: emulating %s (%s, in the %s)", p.Namespace, firstOf(p.Name, p.GenerateName), ct.Name, engine, ann["gpusim.io/original-image."+ct.Name], how)
 		}
+	}
+	if injected {
+		// gpusim is a static binary: it runs in any image (Ubuntu, UBI, distroless)
+		inits := append(append([]corev1.Container{}, p.Spec.InitContainers...), corev1.Container{
+			Name:            "gpusim-inject",
+			Image:           envOr("WORKLOAD_IMAGE", "docker.io/gpusim/gpusim:latest"),
+			ImagePullPolicy: corev1.PullIfNotPresent,
+			Command:         []string{"cp", "/usr/bin/gpusim", injectDir + "/gpusim"},
+			VolumeMounts:    []corev1.VolumeMount{{Name: injectVolume, MountPath: injectDir}},
+		})
+		vols := append(append([]corev1.Volume{}, p.Spec.Volumes...), corev1.Volume{Name: injectVolume,
+			VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}})
+		ops = append(ops,
+			map[string]any{"op": "add", "path": "/spec/initContainers", "value": inits},
+			map[string]any{"op": "add", "path": "/spec/volumes", "value": vols})
 	}
 	if !changedCtr && len(ops) == 0 {
 		return nil

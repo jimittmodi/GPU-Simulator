@@ -18,6 +18,7 @@ import (
 
 	"gpusim/internal/agent"
 	"gpusim/internal/controller"
+	"gpusim/internal/hw"
 	"gpusim/internal/operands"
 	"gpusim/internal/smi"
 	"gpusim/internal/workload"
@@ -49,6 +50,7 @@ var applets = map[string]func([]string) int{
 	"controller":                      func([]string) int { return fatal(controller.Run()) },
 	"agent":                           func([]string) int { return fatal(agent.Run()) },
 	"version":                         func([]string) int { fmt.Println("gpusim", version); return 0 },
+	"nvml-state":                      nvmlState,
 }
 
 func fatal(err error) int {
@@ -150,4 +152,19 @@ func loadgen(args []string) int {
 			}
 		}
 	}
+}
+
+// nvmlState prints the NVML state (nvml.state) rendered from a hardware directory.
+func nvmlState(args []string) int {
+	dir := ""
+	if len(args) > 0 {
+		dir = args[0]
+	}
+	snap, err := hw.Load(dir)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	fmt.Print(hw.RenderNVML(snap))
+	return 0
 }

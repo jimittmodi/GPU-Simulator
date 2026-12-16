@@ -8,8 +8,18 @@ PLATFORMS       ?= linux/amd64,linux/arm64
 COLIMA_CPU      ?= 6
 COLIMA_MEMORY   ?= 16
 SKIP_DEPS       ?=
+# Which GPU Operator operands run NVIDIA's own images (on gpusim's libnvidia-ml.so)
+# instead of gpusim's: OPERANDS=real (default) or OPERANDS=sim for all-gpusim.
+# The driver is always simulated. Override the list with REAL_OPERANDS="...".
+OPERANDS        ?= real
+ifeq ($(OPERANDS),sim)
+REAL_OPERANDS   :=
+else
+REAL_OPERANDS   ?= devicePlugin gfd
+endif
+SIM_OPERANDS    := $(filter-out $(REAL_OPERANDS),toolkit devicePlugin gfd migManager validator dcgmExporter)
 
-.PHONY: deps doctor test images kind-load cluster install uninstall clean push up reload smoke-test
+.PHONY: deps doctor nvml test images kind-load cluster install uninstall clean push up reload smoke-test
 
 # Check prerequisites and install or repair what is missing (Homebrew/colima on macOS).
 deps:
@@ -18,6 +28,13 @@ deps:
 # Check prerequisites only; changes nothing.
 doctor:
 	@COLIMA_CPU=$(COLIMA_CPU) COLIMA_MEMORY=$(COLIMA_MEMORY) hack/deps.sh
+
+# gpusim's libnvidia-ml.so (fake NVML for NVIDIA's real operand images) -> .build/
+NVML_CFLAGS = -std=gnu11 -O2 -fPIC -shared -Wall -Wextra -Wno-unused-parameter -DNVML_NO_UNVERSIONED_FUNC_DEFS -Iinclude -Wl,-soname,libnvidia-ml.so.1
+nvml:
+	mkdir -p .build
+	docker run --rm -v "$(CURDIR)/nvml":/src:ro -v "$(CURDIR)/.build":/out -w /src almalinux:8 \
+	  sh -c 'dnf install -y -q gcc >/dev/null 2>&1 && gcc $(NVML_CFLAGS) -o /out/libnvidia-ml.so gpusim_nvml.c stubs_gen.c -ldl -lpthread'
 
 test:
 	docker run --rm -v "$(CURDIR)":/src -w /src -v gomodcache:/go/pkg/mod -v gobuildcache:/root/.cache/go-build \
@@ -52,13 +69,11 @@ install:
 	helm repo add nvidia https://helm.ngc.nvidia.com/nvidia >/dev/null 2>&1 || true
 	helm repo update nvidia >/dev/null
 	helm upgrade --install gpu-operator nvidia/gpu-operator --version $(OPERATOR_VER) -n gpu-operator --create-namespace \
-	  -f deploy/gpu-operator-values.yaml \
-	  --set driver.repository=$(REGISTRY) --set toolkit.repository=$(REGISTRY) --set devicePlugin.repository=$(REGISTRY) \
-	  --set gfd.repository=$(REGISTRY) --set migManager.repository=$(REGISTRY) --set validator.repository=$(REGISTRY) \
-	  --set dcgmExporter.repository=$(REGISTRY) --set driver.manager.repository=$(REGISTRY) \
-	  --set toolkit.version=$(VERSION) --set devicePlugin.version=$(VERSION) --set gfd.version=$(VERSION) \
-	  --set migManager.version=$(VERSION) --set validator.version=$(VERSION) --set dcgmExporter.version=$(VERSION) \
-	  --set driver.manager.version=$(VERSION)
+	  -f deploy/gpu-operator-values.yaml $(foreach op,$(REAL_OPERANDS),-f deploy/real/$(op).yaml) \
+	  --set driver.repository=$(REGISTRY) --set driver.manager.repository=$(REGISTRY) --set driver.manager.version=$(VERSION) \
+	  $(foreach op,$(SIM_OPERANDS),--set $(op).repository=$(REGISTRY) --set $(op).version=$(VERSION))
+	@echo "GPU Operator operands from NVIDIA: $(or $(REAL_OPERANDS),none); from gpusim: driver $(SIM_OPERANDS)"
+
 
 # SKIP_DEPS=1 skips the prerequisite step.
 up: $(if $(SKIP_DEPS),,deps) cluster kind-load install

@@ -37,6 +37,8 @@ const (
 	MajorNvidia = 195
 	MajorUVM    = 237
 	MajorDXG    = 238
+	// nvidia-caps gets a dynamic major from the kernel; 236 is a typical value
+	MajorNvidiaCaps = 236
 )
 
 // Run is the agent main loop.
@@ -91,6 +93,12 @@ func Run() error {
 		log.Printf("  GPU %d: %s (%s)", g.Index, g.UUID, g.PCIBusID)
 	}
 	makeDevNodes(devDir, len(hwState.GPUs))
+	if err := hw.WriteSysfs(hostDir, hwState); err != nil {
+		log.Printf("write simulated sysfs: %v", err)
+	}
+	if err := hw.WriteProcfs(hostDir, len(hwState.GPUs)); err != nil {
+		log.Printf("write simulated procfs: %v", err)
+	}
 
 	nextLabel, nextURL := time.Time{}, time.Time{}
 	for {
@@ -107,6 +115,10 @@ func Run() error {
 			log.Printf("load hardware: %v", err)
 			time.Sleep(5 * time.Second)
 			continue
+		}
+		// state for gpusim's libnvidia-ml.so, used by NVIDIA's real operand images
+		if err := hw.WriteNVML(hostDir, snap); err != nil {
+			log.Printf("write %s: %v", hw.NVMLStateFile, err)
 		}
 		allocs, err := listAllocations(podResSock)
 		if err != nil {
@@ -153,7 +165,13 @@ func makeDevNodes(dir string, n int) {
 	// The GPU Operator's init containers accept /dev/dxg as proof of a loaded
 	// GPU stack (WSL2 path). /sys/module/nvidia cannot be faked node-wide.
 	mknod(filepath.Join(dir, "dxg"), MajorDXG, 0)
-	log.Printf("created /dev/nvidia[0-%d], /dev/nvidiactl, /dev/nvidia-uvm, /dev/dxg", n-1)
+	// MIG capability devices, numbered as in /proc/driver/nvidia-caps/mig-minors
+	caps := filepath.Join(dir, "nvidia-caps")
+	_ = os.MkdirAll(caps, 0o755)
+	for m := 1; m <= hw.MigMinorsMax(n); m++ {
+		mknod(filepath.Join(caps, fmt.Sprintf("nvidia-cap%d", m)), MajorNvidiaCaps, uint32(m))
+	}
+	log.Printf("created /dev/nvidia[0-%d], /dev/nvidiactl, /dev/nvidia-uvm, /dev/nvidia-caps, /dev/dxg", n-1)
 }
 
 func ensureLabels(cs *kubernetes.Clientset, node string) {

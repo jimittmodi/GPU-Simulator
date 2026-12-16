@@ -1,0 +1,7 @@
+# NVIDIA's real gpu-feature-discovery (same image as the device plugin). It
+# reads gpusim's libnvidia-ml.so, injected by the container runtime, and labels
+# nodes through the NodeFeature API.
+gfd:
+  repository: nvcr.io/nvidia
+  image: k8s-device-plugin
+  version: v0.20.2

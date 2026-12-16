@@ -264,6 +264,11 @@ func reconfigure(cs *kubernetes.Clientset, node, ns, dir, want string) bool {
 	if err := hw.SaveMig(dir, newState); err != nil {
 		mmlog("error writing MIG state: %v", err)
 	}
+	// Refresh the NVML view now (the node agent would within ~2s), so NVIDIA's
+	// real device plugin sees the new MIG devices as soon as it restarts.
+	if s, err := hw.Load(dir); err == nil {
+		_ = hw.WriteNVML(dir, s)
+	}
 	mmlog("Running nvidia-smi")
 	mmlog("Restarting all GPU clients previously shutdown in Kubernetes by reenabling their component-specific nodeSelector labels")
 	resume := map[string]*string{}

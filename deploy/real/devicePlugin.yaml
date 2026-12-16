@@ -1,0 +1,7 @@
+# NVIDIA's real k8s-device-plugin (the GPU Operator v26.7.3 default). It finds
+# gpusim's libnvidia-ml.so in the driver root and advertises the simulated GPUs,
+# generates CDI specs, and handles time-slicing and MIG strategies itself.
+devicePlugin:
+  repository: nvcr.io/nvidia
+  image: k8s-device-plugin
+  version: v0.20.2

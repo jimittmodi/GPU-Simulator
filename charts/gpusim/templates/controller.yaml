@@ -30,6 +30,7 @@ spec:
             - {name: WEBHOOK_CONFIG_NAME, value: gpusim-webhook}
             - {name: WORKLOAD_IMAGE, value: {{ include "gpusim.image" . | quote }}}
             - {name: SIMULATE_WORKLOADS, value: {{ .Values.webhook.simulateWorkloads | quote }}}
+            - {name: WORKLOAD_IMAGE_MODE, value: {{ .Values.webhook.workloadImage | default "replace" | quote }}}
             - {name: TIME_SCALE, value: {{ .Values.controller.timeScale | quote }}}
             - {name: MAX_TRAIN_SECONDS, value: {{ .Values.controller.maxTrainSeconds | quote }}}
             - {name: SYNTHETIC_RPS, value: {{ .Values.controller.syntheticRPS | quote }}}

@@ -34,6 +34,12 @@ webhook:
   # annotated: only pods annotated gpusim.io/simulate: "true"
   # off: never replace images (fractions still work)
   simulateWorkloads: known
+  # replace: run emulated workloads in the small gpusim image (fast, no big pulls)
+  # keep:    keep the original image (vllm/vllm-openai, nvcr.io/nim/..., ...) and
+  #          start gpusim inside it, copied in by an init container. Real pulls:
+  #          vLLM ~10 GB, NIM needs an NGC pull secret. Per pod: annotation
+  #          gpusim.io/workload-image: keep|replace
+  workloadImage: replace
   failurePolicy: Ignore
   excludeNamespaces: [kube-system, kube-public, kube-node-lease, gpu-operator, local-path-storage]
 
