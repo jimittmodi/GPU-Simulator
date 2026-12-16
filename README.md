@@ -36,10 +36,16 @@ ones. The idea is the same as Run:ai's *fake-gpu-operator*, but gpusim runs
 
 ## Quick start (kind)
 
-Needs Docker, kind, kubectl and helm. Go is not needed: everything builds in Docker.
+Needs Docker (with buildx), kind, kubectl and helm. Go is not needed: everything builds in Docker.
+`make up` checks these first and, on macOS, installs or repairs what is missing with Homebrew
+and colima (`make doctor` only checks; `make deps` only fixes; `SKIP_DEPS=1` skips the step).
+It also catches the usual problems: a terminal that macOS blocks from the project folder,
+a leftover Docker Desktop credential helper, a missing buildx plugin, too little CPU or memory,
+and inotify limits too low for a multi-node kind cluster. Size colima with
+`make up COLIMA_CPU=6 COLIMA_MEMORY=16`.
 
 ```bash
-make up          # kind cluster (4 GPU nodes: H100, H200, B200, B300) + images + gpusim + GPU Operator
+make up          # prerequisites + kind cluster (4 GPU nodes: H100, H200, B200, B300) + images + gpusim + GPU Operator
 kubectl get clusterpolicy                      # STATUS: ready
 kubectl get nodes -L nvidia.com/gpu.product,nvidia.com/gpu.count
 kubectl -n gpusim port-forward svc/gpusim-controller 8080   # dashboard: http://localhost:8080
@@ -48,6 +54,7 @@ kubectl -n gpusim port-forward svc/gpusim-controller 8080   # dashboard: http://
 `make up` runs these steps, which you can also run one at a time:
 
 ```bash
+make deps         # check prerequisites, install/repair what is missing
 make cluster      # kind create cluster --config hack/kind-config.yaml
 make kind-load    # build images (gpusim, driver:<ver>-<os>, dcgm-exporter) and load them
 make install      # helm install gpusim + nvidia/gpu-operator -f deploy/gpu-operator-values.yaml

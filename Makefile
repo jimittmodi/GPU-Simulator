@@ -5,8 +5,19 @@ DRIVER_OS       ?= debian12 ubuntu22.04 ubuntu24.04 rhel9.6
 CLUSTER         ?= gpusim
 OPERATOR_VER    ?= v26.7.3
 PLATFORMS       ?= linux/amd64,linux/arm64
+COLIMA_CPU      ?= 6
+COLIMA_MEMORY   ?= 16
+SKIP_DEPS       ?=
 
-.PHONY: test images kind-load cluster install uninstall clean push up reload smoke-test
+.PHONY: deps doctor test images kind-load cluster install uninstall clean push up reload smoke-test
+
+# Check prerequisites and install or repair what is missing (Homebrew/colima on macOS).
+deps:
+	@COLIMA_CPU=$(COLIMA_CPU) COLIMA_MEMORY=$(COLIMA_MEMORY) hack/deps.sh --install
+
+# Check prerequisites only; changes nothing.
+doctor:
+	@COLIMA_CPU=$(COLIMA_CPU) COLIMA_MEMORY=$(COLIMA_MEMORY) hack/deps.sh
 
 test:
 	docker run --rm -v "$(CURDIR)":/src -w /src -v gomodcache:/go/pkg/mod -v gobuildcache:/root/.cache/go-build \
@@ -49,7 +60,8 @@ install:
 	  --set migManager.version=$(VERSION) --set validator.version=$(VERSION) --set dcgmExporter.version=$(VERSION) \
 	  --set driver.manager.version=$(VERSION)
 
-up: cluster kind-load install
+# SKIP_DEPS=1 skips the prerequisite step.
+up: $(if $(SKIP_DEPS),,deps) cluster kind-load install
 
 uninstall:
 	-helm uninstall gpu-operator -n gpu-operator
